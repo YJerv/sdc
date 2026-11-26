@@ -878,9 +878,10 @@ export function composeSheet({ model, views, options = {} }) {
   const warnings = [...model.warnings];
   if (scaleInfo.tight) warnings.push('The part is larger than the 1:10 sheet. Views use 1:10 and may crowd the border.');
   for (const id of ['front', 'top', 'right', 'iso']) views[id].model = model;
-  const built = buildDimensions(model, views, layout);
-  const dimensions = built.dims;
-  const titles = built.titles;
+  // Automatic dimensions are off for now. The Edit page still adds them by hand.
+  const dimensions = [];
+  const titles = [];
+  const centreOnSheet = ['front', 'top', 'right'].flatMap((id) => sheetCentreLines(model, views[id], layout.place[id], layout.scale));
   const title = options.title || 'Untitled';
   const date = options.date || formatSheetDate(new Date());
   const svg = renderSvg({
@@ -907,7 +908,7 @@ export function composeSheet({ model, views, options = {} }) {
     })),
     layout: layout.place,
     titles,
-    centreLines: built.centreLines,
+    centreLines: centreOnSheet,
     entities,
     warnings,
     sheet: SHEET,
@@ -941,6 +942,7 @@ function renderSvg({ layout, views, dimensions, scaleLabel, title, date, logoHre
     const place = layout.place[id];
     const drawn = renderPaths(view, place, scale);
     parts.push(`<g id="view-${id}" data-view="${id}">`);
+    for (const d of drawn.hidden) parts.push(`<path d="${d}" fill="none" stroke="#161616" stroke-width="0.22" stroke-dasharray="2.4 1.15" stroke-linejoin="round" stroke-linecap="round"/>`);
     for (const d of drawn.visible) parts.push(`<path d="${d}" fill="none" stroke="#161616" stroke-width="0.4" stroke-linejoin="round" stroke-linecap="round"/>`);
     for (const line of drawn.centres) {
       const [a, b] = line;

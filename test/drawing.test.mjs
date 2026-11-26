@@ -6,7 +6,7 @@ import test from 'node:test';
 import occtimportjs from 'occt-import-js';
 import { createDrawing } from '../js/drawing/create.js';
 import { prepareModel } from '../js/drawing/geometry.js';
-import { collectFeatures, withoutNearDuplicates } from '../js/drawing/features.js';
+import { withoutNearDuplicates } from '../js/drawing/features.js';
 import { formatDim, viewFrames } from '../js/drawing/geometry.js';
 import { formatSheetDate, SHEET_SCALES } from '../js/drawing/sheet.js';
 import { JET_LOGO } from '../js/drawing/jet-logo.js';
@@ -61,11 +61,7 @@ test('every fixture produces a third-angle drawing', { timeout: 180000 }, async 
     });
     const ms = performance.now() - started;
     const box = boundingBox(result).size.slice().sort((a, b) => a - b);
-    const overall = drawing.dimensions
-      .filter((dim) => dim.kind === 'overall')
-      .map((dim) => dim.value)
-      .sort((a, b) => a - b);
-    rows.push({ file, ms, scale: drawing.scaleLabel, overall, box });
+    rows.push({ file, ms, scale: drawing.scaleLabel, box });
     assert.equal(result.success, true, file);
     for (const id of ['front', 'top', 'right', 'iso']) {
       assert.match(drawing.svg, new RegExp(`id="view-${id}"`), `${file} ${id}`);
@@ -73,14 +69,8 @@ test('every fixture produces a third-angle drawing', { timeout: 180000 }, async 
       assert.ok(view.paths.length > 0, `${file} ${id} has linework`);
     }
     assert.ok(SCALES.has(drawing.scaleLabel), `${file} scale ${drawing.scaleLabel}`);
-    assert.ok(overall.length === 2 || overall.length === 3, `${file} overall count ${overall.length}`);
-    for (const value of overall) {
-      assert.ok(box.some((edge) => Math.abs(edge - value) <= 0.1), `${file} overall ${value} is not an envelope edge`);
-    }
-    if (overall.length === 2) {
-      const diameter = overall.find((value) => box.filter((edge) => Math.abs(edge - value) <= 0.15).length > 1) || overall[0];
-      const labelled = drawing.dimensions.filter((dim) => dim.text === `Ø${formatDim(diameter)}` || dim.text.includes(`Ø${formatDim(diameter)}`));
-      assert.equal(labelled.length, 1, `${file} should show Ø${formatDim(diameter)} once`);
+    if (['cone_50x12_v2.step', 'card_wallet.step', 'cad_upload_2.step'].includes(file)) {
+      assert.equal(drawing.dimensions.length, 0, `${file} generated ${drawing.dimensions.length} automatic dimensions`);
     }
     assert.ok(drawing.layout.top.cy < drawing.layout.front.cy, `${file} top view is above the front`);
     assert.ok(drawing.layout.right.cx > drawing.layout.front.cx, `${file} right view is to the right`);
@@ -104,16 +94,26 @@ test('every fixture produces a third-angle drawing', { timeout: 180000 }, async 
         assert.equal(boxesOverlap(boxes[i], boxes[j]), false, `${file} dimensions overlap: ${drawing.dimensions[i].text} and ${drawing.dimensions[j].text}`);
       }
     }
-    for (const id of ['front', 'top', 'right', 'iso']) {
+    for (const id of ['front', 'top', 'right']) {
       const view = drawing.views.find((item) => item.id === id);
-      assert.equal(view.paths.some((path) => path.hidden), false, `${file} ${id} has a hidden path`);
-      const viewSvg = drawing.svg.split(`id="view-${id}"`)[1].split('</g>')[0];
-      assert.equal(viewSvg.includes('2.4 1.15'), false, `${file} ${id} draws a hidden line`);
+      const visible = view.paths.filter((path) => !path.hidden);
+      assert.ok(visible.length > 0, `${file} ${id} has no visible outline`);
     }
+    const iso = drawing.views.find((item) => item.id === 'iso');
+    const isoSvg = drawing.svg.split('id="view-iso"')[1].split('</g>')[0];
+    assert.equal(iso.paths.some((path) => path.hidden), false, `${file} isometric view has a hidden path`);
+    assert.equal(isoSvg.includes('2.4 1.15'), false, `${file} isometric view draws a hidden line`);
     for (const label of ['FRONT', 'TOP', 'RIGHT SIDE', 'ISOMETRIC']) {
       assert.equal(drawing.svg.includes(`>${label}<`), false, `${file} still labels the ${label} view`);
     }
-    assert.equal(drawing.dimensions.some((dim) => dim.view === 'right' || dim.feature?.view === 'right'), false, `${file} puts an automatic dimension on the end view`);
+    if (file === 'cone_50x12_v2.step') {
+      for (const id of ['front', 'right']) {
+        const view = drawing.views.find((item) => item.id === id);
+        const viewSvg = drawing.svg.split(`id="view-${id}"`)[1].split('</g>')[0];
+        assert.ok(view.paths.some((path) => path.hidden), `${id} has no dashed bore line`);
+        assert.equal(viewSvg.includes('2.4 1.15'), true, `${id} does not draw the hidden line dashed`);
+      }
+    }
     if (file === 'cone_50x12_v2.step') {
       for (const id of ['front', 'top', 'right']) {
         const viewSvg = drawing.svg.split(`id="view-${id}"`)[1].split('</g>')[0];
@@ -129,9 +129,10 @@ test('every fixture produces a third-angle drawing', { timeout: 180000 }, async 
       }
       for (const id of ['front', 'right']) {
         const view = drawing.views.find((item) => item.id === id);
-        const gap = outlineGap(view.paths);
+        const visible = view.paths.filter((path) => !path.hidden);
+        const gap = outlineGap(visible);
         assert.ok(gap <= 0.2, `${id} outline has a ${gap.toFixed(3)} mm gap`);
-        const span = bottomSpan(view.paths);
+        const span = bottomSpan(visible);
         assert.ok(span >= 40, `${id} bottom line is ${span.toFixed(1)} mm`);
       }
     }
@@ -173,30 +174,6 @@ test('every fixture produces a third-angle drawing', { timeout: 180000 }, async 
       assert.ok(spread > 8, `${file} diameter labels are stacked (${spread.toFixed(1)})`);
     }
     if (file === 'cone_50x12_v2.step') {
-      const hole = diameters.find((dim) => dim.text.includes('Ø20'));
-      assert.ok(hole, 'cone Ø20');
-      assert.equal(hole.feature.view, 'top');
-      const tip = Math.hypot(hole.leaderLine.x2 - hole.feature.x, hole.leaderLine.y2 - hole.feature.y);
-      assert.ok(Math.abs(tip - hole.feature.r) < 0.6, `leader tip is not on the hole (${tip})`);
-      assert.ok(pointLineDistance(hole.feature, hole.leaderLine) < 0.4);
-      const leaderLength = Math.hypot(hole.leaderLine.x2 - hole.leaderLine.x1, hole.leaderLine.y2 - hole.leaderLine.y1);
-      assert.ok(leaderLength < 22, `Ø20 leader is too long (${leaderLength.toFixed(1)})`);
-    }
-    if (file === 'cone_50x12_v2.step') {
-      const text = drawing.dimensions.map((dim) => dim.text).join(' ');
-      const diameters = drawing.dimensions.filter((dim) => dim.text.includes('Ø50'));
-      assert.equal(diameters.length, 1);
-      assert.match(text, /Ø20/);
-      assert.equal(/Ø46|Ø48/.test(text), false, text);
-      const rim = drawing.dimensions.find((dim) => dim.kind === 'radius' && dim.text.includes('R2'));
-      assert.ok(rim, `cone radii ${drawing.dimensions.filter((dim) => dim.kind === 'radius').map((dim) => dim.text).join(', ')}`);
-      assert.equal(rim.feature.view, 'front');
-      assert.ok(rim.leaderLine);
-      assert.match(text, /(^|\s)12(\s|$)/);
-      assert.match(drawing.svg, /data-leader="1"/);
-      const positions = drawing.dimensions.filter((dim) => dim.kind === 'position').map((dim) => dim.text);
-      assert.equal(positions.includes('25'), false, `centre-to-edge dimensions ${positions.join(', ')}`);
-      assert.equal(positions.some((text) => text === '24.9' || text === '24.8'), false);
       const one = createDrawing(result, { title: 'cone', date: '19 Nov 2026', scale: '1:1' });
       const two = createDrawing(result, { title: 'cone', date: '19 Nov 2026', scale: '2:1' });
       const oneSize = viewGeometrySize(one.svg, 'front');
@@ -257,28 +234,11 @@ test('every fixture produces a third-angle drawing', { timeout: 180000 }, async 
       }
       assert.ok(nearest > 2, `occluded cone face still has a line ${nearest.toFixed(2)} mm away`);
     }
-    const features = collectFeatures(prepareModel(result));
-    for (const group of features.radii) {
-      const label = `R${Number.isInteger(group.size) ? group.size : group.size.toFixed(1)}`;
-      assert.ok(
-        drawing.dimensions.some((dim) => dim.kind === 'radius' && dim.text.includes(label)),
-        `${file} missing radius ${label}`,
-      );
-    }
-    const frames = viewFrames();
-    for (const group of features.diameters) {
-      const sample = group.features[0];
-      const align = (frame) => Math.abs(sample.axis[0] * frame.eye[0] + sample.axis[1] * frame.eye[1] + sample.axis[2] * frame.eye[2]);
-      if (align(frames.right) > 0.75 && align(frames.front) <= 0.75 && align(frames.top) <= 0.75) continue;
-      const label = `Ø${Number.isInteger(group.size) ? group.size : group.size.toFixed(1)}`;
-      const present = drawing.dimensions.some((dim) => dim.kind === 'diameter' && dim.text.includes(label.replace(/\.0$/, '')));
-      assert.equal(present, true, `${file} missing diameter ${label}`);
-    }
   }
-  console.log('| File | Drawing | Scale | Overall dims |');
+  console.log('| File | Drawing | Scale | Bounding box |');
   console.log('| --- | --- | --- | --- |');
   for (const row of rows) {
-    console.log(`| ${row.file} | ${row.ms.toFixed(0)} ms | ${row.scale} | ${row.overall.map((value) => value.toFixed(2)).join(', ')} |`);
+    console.log(`| ${row.file} | ${row.ms.toFixed(0)} ms | ${row.scale} | ${row.box.map((value) => value.toFixed(2)).join(', ')} |`);
   }
 });
 

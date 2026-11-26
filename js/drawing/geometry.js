@@ -98,9 +98,9 @@ export function viewFrames(frontId = 'negY', quarterTurns = 0, basis = null) {
 }
 
 function framesFromAxes(eye, up, right) {
-  const front = { id: 'front', eye, up, right, hidden: true, dashed: false };
-  const top = { id: 'top', eye: up.slice(), right: right.slice(), up: mul(eye, -1), hidden: true, dashed: false };
-  const side = { id: 'right', eye: right.slice(), up: up.slice(), right: mul(eye, -1), hidden: true, dashed: false };
+  const front = { id: 'front', eye, up, right, hidden: true, dashed: true };
+  const top = { id: 'top', eye: up.slice(), right: right.slice(), up: mul(eye, -1), hidden: true, dashed: true };
+  const side = { id: 'right', eye: right.slice(), up: up.slice(), right: mul(eye, -1), hidden: true, dashed: true };
   const isoEye = norm(add(add(right, up), eye));
   let isoUp = norm(sub(up, mul(isoEye, dot(up, isoEye))));
   if (length(isoUp) < 0.2) isoUp = [0, 0, 1];
@@ -383,7 +383,7 @@ function projectFrame(model, frame) {
   const span = Math.max(extent.w, extent.h, 1);
   const cell = Math.max(3, span / 36);
   const tol = Math.max(0.35, span * 0.006);
-  const clip = frame.dashed === false;
+  const dropHidden = frame.dashed === false;
   const projected = model.tris.map((tri) => {
     const ax = tri.ax * frame.right[0] + tri.ay * frame.right[1] + tri.az * frame.right[2];
     const ay = tri.ax * frame.up[0] + tri.ay * frame.up[1] + tri.az * frame.up[2];
@@ -440,12 +440,12 @@ function projectFrame(model, frame) {
   for (const segment of analyticGenerators(model, frame)) raw.push(segment);
   const outline = convexHull(raw.flatMap((segment) => [project2(segment.a, frame), project2(segment.b, frame)]));
   const pieces = [];
-  const maxLen = clip ? Math.max(0.7, span / 90) : Math.max(1.5, span / 45);
+  const maxLen = Math.max(0.7, span / 90);
   for (const segment of raw) {
     for (const piece of subdivide(segment, maxLen)) {
       let hidden = frame.hidden ? segmentHidden(piece, hiddenAt) : false;
       if (hidden && piece.kind === 'silhouette' && onOutline(piece, frame, outline)) hidden = false;
-      if (hidden && (clip || !frame.hidden)) continue;
+      if (hidden && dropHidden) continue;
       const ax = dot(piece.a, frame.right) - extent.midX;
       const ay = dot(piece.a, frame.up) - extent.midY;
       const bx = dot(piece.b, frame.right) - extent.midX;
@@ -491,7 +491,7 @@ function strayLoop(path) {
 function dropCoveredTicks(paths) {
   return paths.filter((path) => {
     if (pathLength(path) >= 2.4) return true;
-    const others = paths.filter((other) => other !== path && pathLength(other) >= 2.4);
+    const others = paths.filter((other) => other !== path && other.hidden === path.hidden && pathLength(other) >= 2.4);
     return !path.points.every((point) => others.some((other) => pointNearPath(point, other) < 0.4));
   });
 }
